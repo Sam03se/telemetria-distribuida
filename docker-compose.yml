@@ -1,0 +1,65 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: broker_mqtt
+    ports:
+      - "1883:1883"
+    volumes:
+      - ./mosquitto/config:/mosquitto/config
+
+  redpanda:
+    image: redpandadata/redpanda:v24.2.4
+    container_name: bus_streaming
+    command:
+      - redpanda start
+      - --smp 1
+      - --memory 512M
+      - --overprovisioned
+      - --kafka-addr internal://0.0.0.0:9092,external://0.0.0.0:19092
+      - --advertise-kafka-addr internal://redpanda:9092,external://localhost:19092
+    ports:
+      - "19092:19092"
+
+  influxdb:
+    image: influxdb:2.7
+    container_name: db_timeseries
+    ports:
+      - "8086:8086"
+    environment:
+      - DOCKER_INFLUXDB_INIT_MODE=setup
+      - DOCKER_INFLUXDB_INIT_USERNAME=admin
+      - DOCKER_INFLUXDB_INIT_PASSWORD=adminpassword123
+      - DOCKER_INFLUXDB_INIT_ORG=udla_dist
+      - DOCKER_INFLUXDB_INIT_BUCKET=telemetria
+      - DOCKER_INFLUXDB_INIT_ADMIN_TOKEN=token-secreto-telemetria
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    container_name: dashboard_grafana
+    ports:
+      - "3000:3000"
+    depends_on:
+      - influxdb
+
+  bridge:
+    build: ./bridge
+    container_name: bridge_ingesta
+    depends_on:
+      - mosquitto
+      - redpanda
+
+  simulator:
+    build: ./simulator
+    container_name: simulador_iot
+    environment:
+      - SEND_INTERVAL=0.1
+    depends_on:
+      - mosquitto
+
+  worker:
+    build: ./processor
+    deploy:
+      replicas: 2
+    depends_on:
+      - redpanda
+      - influxdb
